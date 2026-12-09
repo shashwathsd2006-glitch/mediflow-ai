@@ -165,6 +165,24 @@ class Config:
     # Optional NDJSON/SSE streaming. The non-streaming endpoint remains intact.
     AI_ENABLE_STREAMING = _bool_env("AI_ENABLE_STREAMING", True)
     AI_STREAM_MAX_CHUNKS = _int_env("AI_STREAM_MAX_CHUNKS", 4000)
+    # Fast local-demo path: pre-run deterministic read-only tools and make one LLM
+    # summarization call (avoids slow multi-round tool-selection on CPU models).
+    AI_DETERMINISTIC_TOOL_PLAN = _bool_env("AI_DETERMINISTIC_TOOL_PLAN", False)
+
+    # RAG (document knowledge). Uses a local Ollama embedding model by default.
+    RAG_EMBEDDING_PROVIDER = (os.environ.get("RAG_EMBEDDING_PROVIDER") or LLM_PROVIDER).strip().lower()
+    RAG_EMBEDDING_MODEL = (os.environ.get("RAG_EMBEDDING_MODEL") or "nomic-embed-text").strip()
+    RAG_EMBEDDING_BASE_URL = (
+        os.environ.get("RAG_EMBEDDING_BASE_URL") or LLM_BASE_URL
+    ).rstrip("/")
+    RAG_EMBEDDING_API_KEY = os.environ.get("RAG_EMBEDDING_API_KEY") or LLM_API_KEY
+    RAG_EMBEDDING_TIMEOUT = _int_env("RAG_EMBEDDING_TIMEOUT", 60)
+    RAG_CHUNK_SIZE = _int_env("RAG_CHUNK_SIZE", 1200)
+    RAG_CHUNK_OVERLAP = _int_env("RAG_CHUNK_OVERLAP", 200)
+    RAG_TOP_K = _int_env("RAG_TOP_K", 4)
+    RAG_MAX_CONTEXT_CHARS = _int_env("RAG_MAX_CONTEXT_CHARS", 6000)
+    RAG_MAX_UPLOAD_MB = _int_env("RAG_MAX_UPLOAD_MB", 10)
+    RAG_DOCUMENT_DIR = os.environ.get("RAG_DOCUMENT_DIR") or ""
 
     DEBUG = _bool_env("FLASK_DEBUG", not _IS_PRODUCTION)
 
@@ -281,6 +299,12 @@ def validate_config(app):
         ("AI_STREAM_MAX_CHUNKS", 100, 100000),
         ("AI_RATE_LIMIT_REQUESTS", 0, 1000),
         ("AI_RATE_LIMIT_WINDOW_SECONDS", 1, 86400),
+        ("RAG_EMBEDDING_TIMEOUT", 1, 300),
+        ("RAG_CHUNK_SIZE", 200, 8000),
+        ("RAG_CHUNK_OVERLAP", 0, 2000),
+        ("RAG_TOP_K", 1, 20),
+        ("RAG_MAX_CONTEXT_CHARS", 500, 50000),
+        ("RAG_MAX_UPLOAD_MB", 1, 50),
     ):
         value = app.config.get(key)
         if not isinstance(value, int) or not minimum <= value <= maximum:

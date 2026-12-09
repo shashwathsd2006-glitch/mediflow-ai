@@ -19,6 +19,7 @@ from datetime import date
 from ..models import Medicine
 from ..utils import json_date
 from . import analytics_data
+from .rag import RAGError, search_documents_for_user
 
 MAX_ROWS = 50
 
@@ -223,6 +224,17 @@ def get_inventory_recommendations(user, arguments):
     return {"horizonDays": horizon, "count": len(cleaned), "recommendations": cleaned}
 
 
+def search_knowledge_documents(user, arguments):
+    _reject_unknown(arguments, {"query", "top_k"})
+    query = _string_arg(arguments, "query", required=True, max_length=500)
+    top_k = _int_arg(arguments, "top_k", 4, 1, 10)
+    try:
+        result = search_documents_for_user(user, query, top_k=top_k)
+    except RAGError as error:
+        raise ToolValidationError(str(error)) from error
+    return result
+
+
 TOOL_HANDLERS = {
     "get_inventory_summary": get_inventory_summary,
     "get_low_stock_medicines": get_low_stock_medicines,
@@ -233,6 +245,7 @@ TOOL_HANDLERS = {
     "get_top_selling_medicines": get_top_selling_medicines,
     "get_pending_orders": get_pending_orders,
     "get_inventory_recommendations": get_inventory_recommendations,
+    "search_knowledge_documents": search_knowledge_documents,
 }
 
 TOOL_LABELS = {
@@ -245,6 +258,7 @@ TOOL_LABELS = {
     "get_top_selling_medicines": "Top-selling medicines",
     "get_pending_orders": "Pending orders",
     "get_inventory_recommendations": "Replenishment recommendations",
+    "search_knowledge_documents": "Knowledge documents (RAG)",
 }
 
 TOOL_NAMES = tuple(TOOL_HANDLERS)
@@ -337,6 +351,17 @@ TOOL_SCHEMAS = [
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_ROWS},
         },
     ),
+    _schema(
+        "search_knowledge_documents",
+        "Semantic search over uploaded pharmacy business documents (SOPs, policies, supplier documents). "
+        "Use this for questions about document content, policies, procedures, or uploaded files. "
+        "Returns relevant passages with document title and page citations.",
+        {
+            "query": {"type": "string", "maxLength": 500},
+            "top_k": {"type": "integer", "minimum": 1, "maximum": 10},
+        },
+        ["query"],
+    ),
 ]
 
 
@@ -398,13 +423,26 @@ def deterministic_tool_plan(message):
     wants_recommendations = any(
         phrase in text for phrase in ("recommend", "should i order", "purchase", "replenish")
     )
+    wants_documents = any(
+        phrase in text
+        for phrase in (
+            "document", "policy", "sop", "procedure", "uploaded", "pdf", "guideline",
+            "supplier document", "according to", "what does our", "manual", "handbook",
+        )
+    )
 
     if wants_low_stock:
         add("get_low_stock_medicines", {"limit": 10})
     if wants_recommendations:
-        add("get_inventory_recommendations", {"horizon": 14, "limit": 10})
-    if wants_expiry:
-        add("get_expiring_medicines", {"days": days, "limit": 20})
+        add("get_inventory_recommendations", {"horizon": 14, "limit": 5})
+    # Avoid pulling expiry rows for pure policy/document questions that only mention expiry as a topic.
+    asks_for_expiry_list = any(p in text for p in (
+        "which medicine", "which batch", "which medicines", "which batches",
+        "list expiring", "show expiring", "expiring soon", "expire soon", "about to expire",
+        "expired", "expiry report", "batches expiring",
+    ))
+    if wants_expiry and (asks_for_expiry_list or not wants_documents):
+        add("get_expiring_medicines", {"days": days, "limit": 8})
     if wants_top_selling:
         add("get_top_selling_medicines", {"days": days, "limit": 10})
     if wants_sales:
@@ -418,6 +456,8 @@ def deterministic_tool_plan(message):
         add("get_order_summary", {"days": days})
     if wants_inventory:
         add("get_inventory_summary")
+    if wants_documents:
+        add("search_knowledge_documents", {"query": (message or "")[:500], "top_k": 4})
 
     if not plan:
         add("get_inventory_summary")
@@ -425,7 +465,7 @@ def deterministic_tool_plan(message):
         add("get_pending_orders", {"limit": 10})
         add("get_sales_summary", {"days": 30})
 
-    return plan[:6]
+    return plan[:4]
 
 
 __all__ = [

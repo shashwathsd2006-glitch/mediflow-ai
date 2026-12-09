@@ -1,0 +1,18 @@
+MEDIFLOW PHARMACY INVENTORY POLICY
+
+Section 1. Near-Expiry Medicines
+- Medicines that are within 30 days of expiry must be flagged as near-expiry.
+- Near-expiry stock must be moved to a quarantined shelf and must not be sold to retailers.
+- The inventory manager must notify the distributor and create a return or disposal request.
+
+Section 2. Expired Medicines
+- Expired medicines must be removed from active inventory immediately.
+- Expired stock must be recorded in the disposal log and destroyed according to local regulations.
+
+Section 3. Reorder Rules
+- When available stock falls below reorder level, create a replenishment request within 24 hours.
+- Prioritize critical medicines with zero or near-zero stock.
+
+Section 4. Storage and Handling
+- Store temperature-sensitive medicines according to manufacturer instructions.
+- Keep batch records traceable for FEFO (First Expiry, First Out) dispatch.

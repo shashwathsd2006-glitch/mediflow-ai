@@ -136,3 +136,28 @@ export const getAIConversation = async (conversationId) => {
   const { data } = await api.get(`/ai/conversations/${conversationId}`)
   return data
 }
+
+export const listKnowledgeDocuments = async () => {
+  const { data } = await api.get('/ai/documents')
+  return data
+}
+
+export const uploadKnowledgeDocument = async (file) => {
+  const form = new FormData()
+  form.append('file', file)
+  const { data } = await api.post('/ai/documents', form, {
+    timeout: AI_CHAT_TIMEOUT_MS,
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return data
+}
+
+export const deleteKnowledgeDocument = async (documentId) => {
+  const { data } = await api.delete(`/ai/documents/${documentId}`)
+  return data
+}
+
+export const searchKnowledgeDocuments = async ({ query, topK = 4 }) => {
+  const { data } = await api.post('/ai/documents/search', { query, top_k: topK })
+  return data
+}

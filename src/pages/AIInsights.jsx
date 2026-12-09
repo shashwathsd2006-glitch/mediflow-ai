@@ -15,16 +15,20 @@ import {
   AlertTriangle,
   Bot,
   CalendarClock,
+  FileText,
   Info,
   Loader2,
   MessageSquare,
   PackagePlus,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
   Square,
   Target,
+  Trash2,
+  Upload,
   UserRound,
 } from 'lucide-react'
 import { Helmet } from '../components/layout/Helmet'
@@ -40,8 +44,12 @@ import { getAIInsights } from '../services/analyticsService'
 import {
   AI_CHAT_AVAILABLE,
   getAIStatus,
+  listKnowledgeDocuments,
+  searchKnowledgeDocuments,
   sendAIMessage,
   sendAIMessageStream,
+  uploadKnowledgeDocument,
+  deleteKnowledgeDocument,
 } from '../services/aiService'
 import { useAuth } from '../context/AuthContext'
 import { USE_MOCK_API } from '../services/api'
@@ -100,6 +108,7 @@ const STARTER_PROMPTS = [
   'Analyze my inventory and identify the biggest risks.',
   'Which medicines are expiring within 30 days?',
   'Summarize the pending orders.',
+  'What does our uploaded policy say about handling near-expiry medicines?',
 ]
 
 const ASSISTANT_STATUS_TONES = {
@@ -179,6 +188,187 @@ const AssistantMessage = ({ message, isLast, sending, onFollowUp }) => {
         ) : null}
       </div>
     </div>
+  )
+}
+
+const DOC_STATUS = {
+  indexed: { tone: 'success', label: 'Indexed' },
+  processing: { tone: 'warning', label: 'Processing' },
+  failed: { tone: 'danger', label: 'Failed' },
+}
+
+const DocumentKnowledgePanel = () => {
+  const { toast } = useToast()
+  const [docs, setDocs] = useState([])
+  const [loading, setLoading] = useState(AI_CHAT_AVAILABLE)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState(null)
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [results, setResults] = useState(null)
+  const fileRef = useRef(null)
+
+  const load = async () => {
+    if (!AI_CHAT_AVAILABLE) return
+    setError(null)
+    try {
+      const data = await listKnowledgeDocuments()
+      setDocs(data.documents || [])
+    } catch (err) {
+      setError(err?.message || 'Could not load documents.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!AI_CHAT_AVAILABLE) {
+      return undefined
+    }
+    let cancelled = false
+    ;(async () => {
+      try {
+        const data = await listKnowledgeDocuments()
+        if (!cancelled) setDocs(data.documents || [])
+      } catch (err) {
+        if (!cancelled) setError(err?.message || 'Could not load documents.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  const onUpload = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setUploading(true)
+    setError(null)
+    try {
+      const data = await uploadKnowledgeDocument(file)
+      toast(`Indexed "${data.document?.title || file.name}" for RAG.`, { type: 'success', title: 'Document indexed' })
+      await load()
+    } catch (err) {
+      const message = err?.response?.data?.message || err?.message || 'Upload failed.'
+      setError(message)
+      toast(message, { type: 'error', title: 'Document upload failed' })
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const onDelete = async (doc) => {
+    if (!window.confirm(`Delete "${doc.title}"? This removes its indexed chunks.`)) return
+    try {
+      await deleteKnowledgeDocument(doc.document_id)
+      setDocs((prev) => prev.filter((d) => d.document_id !== doc.document_id))
+      setResults((prev) => (prev?.documentId === doc.document_id ? null : prev))
+      toast('Document removed.', { type: 'success' })
+    } catch (err) {
+      toast(err?.response?.data?.message || err?.message || 'Delete failed.', { type: 'error' })
+    }
+  }
+
+  const onSearch = async (event) => {
+    event.preventDefault()
+    const q = query.trim()
+    if (!q) return
+    setSearching(true)
+    setError(null)
+    try {
+      const data = await searchKnowledgeDocuments({ query: q, topK: 4 })
+      setResults(data)
+    } catch (err) {
+      const message = err?.response?.data?.message || err?.message || 'Search failed.'
+      setError(message)
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="Document knowledge (RAG)"
+        description="Upload SOPs/policies. MediFlow indexes them locally and uses retrieved passages with citations."
+        icon={FileText}
+        action={
+          <div>
+            <input ref={fileRef} type="file" accept=".pdf,.txt,.md,.docx" className="hidden" onChange={onUpload} />
+            <Button size="sm" variant="secondary" icon={Upload} loading={uploading} disabled={!AI_CHAT_AVAILABLE || uploading} onClick={() => fileRef.current?.click()}>
+              Upload
+            </Button>
+          </div>
+        }
+      />
+      <CardBody className="space-y-3">
+        {!AI_CHAT_AVAILABLE ? (
+          <p className="text-xs text-app-muted">Connect the live backend to use document RAG.</p>
+        ) : null}
+        {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200/70">{error}</p> : null}
+
+        <form onSubmit={onSearch} className="flex gap-2">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ask a question about uploaded documents..."
+            className="neu-inset-sm w-full rounded-xl border border-white/40 px-3.5 py-2 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-400/60"
+            disabled={!AI_CHAT_AVAILABLE || searching}
+          />
+          <Button type="submit" size="sm" icon={Search} loading={searching} disabled={!AI_CHAT_AVAILABLE || !query.trim() || searching}>
+            Search
+          </Button>
+        </form>
+
+        {results ? (
+          <div className="rounded-2xl bg-white/60 p-3 ring-1 ring-inset ring-white/60">
+            <p className="text-xs font-bold text-slate-800">
+              {results.matchCount || 0} relevant passage(s) for “{results.query}”
+            </p>
+            {results.message ? <p className="mt-1 text-xs text-app-muted">{results.message}</p> : null}
+            <div className="mt-2 space-y-2">
+              {(results.matches || []).map((m, i) => (
+                <div key={`${m.documentId}-${m.chunkIndex}-${i}`} className="rounded-xl bg-white/80 px-3 py-2 text-xs text-slate-600 ring-1 ring-inset ring-white/70">
+                  <p className="font-semibold text-brand-700">{m.citation || m.title}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words">{m.snippet}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="space-y-2">
+          <p className="text-[10px] font-bold tracking-[0.1em] text-app-muted uppercase">Indexed documents</p>
+          {loading ? <Skeleton className="h-16 w-full" /> : docs.length === 0 ? (
+            <p className="text-xs text-app-muted">No documents uploaded yet. Upload a PDF/TXT/MD/DOCX policy or SOP.</p>
+          ) : (
+            <ul className="space-y-2">
+              {docs.map((doc) => {
+                const st = DOC_STATUS[doc.status] || { tone: 'neutral', label: doc.status }
+                return (
+                  <li key={doc.document_id} className="flex items-start justify-between gap-3 rounded-xl bg-white/60 px-3 py-2 ring-1 ring-inset ring-white/60">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-slate-800">{doc.title}</p>
+                        <Badge tone={st.tone} size="sm">{st.label}</Badge>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-app-muted">
+                        {doc.filename}{doc.page_count ? ` · ${doc.page_count} page(s)` : ''}{doc.chunk_count ? ` · ${doc.chunk_count} chunk(s)` : ''}
+                      </p>
+                      {doc.error_message ? <p className="mt-1 text-[11px] text-red-600">{doc.error_message}</p> : null}
+                    </div>
+                    <button type="button" onClick={() => onDelete(doc)} className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Delete ${doc.title}`}>
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </CardBody>
+    </Card>
   )
 }
 
@@ -598,7 +788,10 @@ export const AIInsights = () => {
 
       {error ? <ErrorState message={error} onRetry={reload} /> : null}
 
-      <AssistantPanel />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <AssistantPanel />
+        <DocumentKnowledgePanel />
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[

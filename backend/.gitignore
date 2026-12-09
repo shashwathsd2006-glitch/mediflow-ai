@@ -9,3 +9,6 @@ logs/
 
 # Embedded PostgreSQL data directory used by the local test setup
 .pgdata/
+
+# Local RAG document storage
+instance/

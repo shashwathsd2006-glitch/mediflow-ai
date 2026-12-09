@@ -37,6 +37,14 @@ from ..services.llm import (
     LLMTimeoutError,
     provider_status,
 )
+from ..services.rag import (
+    RAGError,
+    delete_document_for_user,
+    index_document_for_user,
+    list_documents_for_user,
+    search_documents_for_user,
+    serialize_document,
+)
 from ..utils import json_datetime, next_business_id
 
 ai_bp = Blueprint("ai", __name__)
@@ -237,6 +245,7 @@ def chat():
             "tool_calls": result["tool_calls"],
             "follow_ups": result["follow_ups"],
             "limited": result.get("limited", False),
+            "route": result.get("route"),
         }
     )
 
@@ -310,6 +319,7 @@ def chat_stream():
                                 "tool_calls": payload["tool_calls"],
                                 "follow_ups": payload["follow_ups"],
                                 "limited": payload.get("limited", False),
+                                "route": payload.get("route"),
                             }
                         )
                         + "\n\n"
@@ -416,3 +426,62 @@ def get_conversation(conversation_id):
             ],
         }
     )
+
+@ai_bp.get("/documents")
+@require_permission("reports:view")
+def list_documents():
+    user = load_current_user()
+    docs = list_documents_for_user(user)
+    return jsonify({"documents": [serialize_document(doc) for doc in docs]})
+
+
+@ai_bp.post("/documents")
+@require_permission("reports:view")
+def upload_document():
+    user = load_current_user()
+    file = request.files.get("file")
+    if file is None:
+        raise ApiError("A document file is required.", 400, {"file": "Select a PDF, TXT, MD, or DOCX file."})
+    try:
+        document = index_document_for_user(user, file)
+    except RAGError as error:
+        raise ApiError(str(error), 422, {"file": str(error)}) from error
+    except Exception as error:
+        current_app.logger.exception("ai.document_index_failed")
+        raise ApiError(
+            "The document could not be indexed. Check that the local embedding model is available.",
+            503,
+        ) from error
+    return jsonify({"document": serialize_document(document)}), 201
+
+
+@ai_bp.delete("/documents/<document_id>")
+@require_permission("reports:view")
+def delete_document(document_id):
+    user = load_current_user()
+    deleted = delete_document_for_user(user, document_id)
+    if not deleted:
+        raise ApiError("Document not found.", 404)
+    return jsonify({"deleted": True, "document_id": document_id})
+
+
+@ai_bp.post("/documents/search")
+@require_permission("reports:view")
+def search_documents():
+    user = load_current_user()
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        raise ApiError("A JSON request body is required.", 400)
+    query = (payload.get("query") or "").strip()
+    if not query:
+        raise ApiError("query is required.", 422, {"query": "Enter a question to search documents."})
+    top_k = payload.get("top_k", 4)
+    try:
+        result = search_documents_for_user(user, query, top_k=top_k)
+    except RAGError as error:
+        raise ApiError(str(error), 422, {"query": str(error)}) from error
+    except Exception as error:
+        current_app.logger.exception("ai.document_search_failed")
+        raise ApiError("Document search is currently unavailable.", 503) from error
+    return jsonify(result)
+

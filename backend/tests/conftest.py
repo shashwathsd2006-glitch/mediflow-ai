@@ -57,6 +57,10 @@ def app():
             "JWT_ACCESS_TOKEN_EXPIRES": timedelta(hours=1),
             "REGISTRATION_ALLOWED_ROLES": ["admin", "distributor", "retailer"],
             "PROPAGATE_EXCEPTIONS": False,
+            # Tests exercise both deterministic and model-selected tool paths;
+            # keep default deterministic-off so existing tests are stable regardless
+            # of local .env demo tuning.
+            "AI_DETERMINISTIC_TOOL_PLAN": False,
         }
     )
     with application.app_context():

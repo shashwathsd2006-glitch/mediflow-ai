@@ -416,3 +416,69 @@ class AIMessage(db.Model):
             "role IN ('user','assistant')", name="ck_ai_messages_role_valid"
         ),
     )
+
+
+class KnowledgeDocument(TimestampMixin, db.Model):
+    """An uploaded business document used for RAG."""
+
+    __tablename__ = "knowledge_documents"
+
+    id = db.Column(db.String(30), primary_key=True)
+    owner_user_id = db.Column(
+        db.String(20), db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    title = db.Column(db.String(200), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    content_type = db.Column(db.String(120), nullable=False)
+    file_size = db.Column(db.Integer, nullable=False, default=0)
+    storage_path = db.Column(db.String(500), nullable=False)
+    sha256 = db.Column(db.String(64), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default="processing")
+    page_count = db.Column(db.Integer)
+    chunk_count = db.Column(db.Integer, nullable=False, default=0)
+    embedding_model = db.Column(db.String(120))
+    error_message = db.Column(db.Text)
+    indexed_at = db.Column(db.DateTime(timezone=True))
+
+    owner = db.relationship("User")
+    chunks = db.relationship(
+        "KnowledgeChunk",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="KnowledgeChunk.chunk_index",
+    )
+
+    __table_args__ = (
+        db.CheckConstraint(
+            "status IN ('processing','indexed','failed')",
+            name="ck_knowledge_documents_status_valid",
+        ),
+    )
+
+
+class KnowledgeChunk(db.Model):
+    """A chunk of extracted document text with its embedding vector."""
+
+    __tablename__ = "knowledge_chunks"
+
+    id = db.Column(db.Integer, primary_key=True)
+    document_id = db.Column(
+        db.String(30),
+        db.ForeignKey("knowledge_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    owner_user_id = db.Column(
+        db.String(20), db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    chunk_index = db.Column(db.Integer, nullable=False)
+    page_number = db.Column(db.Integer)
+    content = db.Column(db.Text, nullable=False)
+    embedding_json = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    document = db.relationship("KnowledgeDocument", back_populates="chunks")
+
+    __table_args__ = (
+        db.UniqueConstraint("document_id", "chunk_index", name="uq_knowledge_chunk_index"),
+    )

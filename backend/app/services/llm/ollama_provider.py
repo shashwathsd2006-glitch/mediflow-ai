@@ -93,6 +93,7 @@ class OllamaProvider(LLMProvider):
             "model": self.model,
             "messages": self._convert_messages(messages),
             "stream": False,
+            "keep_alive": "10m",
             "options": {
                 "num_predict": self.max_tokens,
                 "num_ctx": self.num_ctx,
@@ -143,6 +144,7 @@ class OllamaProvider(LLMProvider):
             "model": self.model,
             "messages": self._convert_messages(messages),
             "stream": True,
+            "keep_alive": "10m",
             "options": {
                 "num_predict": self.max_tokens,
                 "num_ctx": self.num_ctx,
